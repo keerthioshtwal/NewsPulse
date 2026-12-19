@@ -303,7 +303,12 @@ $('#source').onchange = reset
 async function update() {
   let delay = 60000
   try {
-    const response = await fetch('/api/news',{cache:'no-store',signal:AbortSignal.timeout(15000)})
+    const response = await fetch('/api/news',{cache:'no-store',signal:AbortSignal.timeout(45000)})
+    if (!response.ok) {
+      $('#status').textContent = 'News service error ('+response.status+'). Retrying in a minute.'
+      timer=setTimeout(update,delay)
+      return
+    }
     const data = await response.json()
     stories = data.stories
     highlights(data)

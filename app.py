@@ -21,7 +21,8 @@ from bs4 import BeautifulSoup
 from flask import Flask, render_template, jsonify, request
 
 app = Flask(__name__)
-DB = os.getenv("NEWS_DB", "news.db")
+SERVERLESS = os.getenv("VERCEL") == "1"
+DB = os.getenv("NEWS_DB") or ("/tmp/newspulse.db" if SERVERLESS else "news.db")
 TTL = 600
 FEEDS = {
     ("BBC", "World"): "https://feeds.bbci.co.uk/news/world/rss.xml",
@@ -100,7 +101,7 @@ def valid(url):
 def fetch(key):
     try:
         with requests.get(FEEDS[key], headers={'User-Agent':'NewsPulse/1.0 RSS Reader'},
-                          timeout=(4, 7), stream=True) as response:
+                          timeout=(3, 5) if SERVERLESS else (4, 7), stream=True) as response:
             response.raise_for_status()
             data = bytearray()
             for chunk in response.iter_content(65536):
@@ -207,7 +208,7 @@ def coverage():
 
 def refresh(keys):
     try:
-        with ThreadPoolExecutor(max_workers=6) as pool:
+        with ThreadPoolExecutor(max_workers=16 if SERVERLESS else 6) as pool:
             tasks = {pool.submit(fetch, key): key for key in keys}
             from concurrent.futures import as_completed
             for future in as_completed(tasks):
@@ -236,7 +237,7 @@ def health():
     return {'status':'ok'}
 
 
-def load_feeds():
+def read_cache():
     with closing(sqlite3.connect(DB)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS feeds(url TEXT PRIMARY KEY, checked INTEGER, updated INTEGER, body TEXT)')
         cache = {r[0]:r[1:] for r in db.execute('SELECT * FROM feeds')}
@@ -247,12 +248,21 @@ def load_feeds():
                 rows.extend(r for b, in db.execute('SELECT body FROM reports')
                             if (r := json.loads(b))['url'] not in known)
             archive(db, rows, int(time.time()))
+    return cache
+
+
+def load_feeds():
+    cache = read_cache()
     due = []
     for key, url in FEEDS.items():
         checked, updated, body = cache.get(url, (0, None, None))
         if time.time() - checked >= (TTL if updated == checked else 90):
             due.append(key)
     if due and lock.acquire(False):
+        if SERVERLESS:
+            # A function may be suspended as soon as its response is returned.
+            refresh(due)
+            return read_cache()
         threading.Thread(target=refresh, args=(due,), daemon=True).start()
     return cache
 

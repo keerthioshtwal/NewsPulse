@@ -10,6 +10,17 @@ RSS = """<rss><channel><item><title>Story</title>
 
 
 class NewsTest(unittest.TestCase):
+    def test_vercel_first_request(self):
+        with TemporaryDirectory() as tmp, patch.object(app, 'DB', tmp+'/news.db'), patch.object(
+                app, 'SERVERLESS', True), patch.object(app, 'FEEDS', {('BBC','World'):'test'}), patch.object(
+                app, 'fetch', return_value=app.parse(RSS,'BBC','World')) as fetch:
+            client = app.app.test_client()
+            data = client.get('/api/news').get_json()
+            self.assertEqual(data['stories'][0]['title'], 'Story')
+            self.assertFalse(data['busy'])
+            self.assertEqual(client.get('/api/locations').json['stories'][0]['title'], 'Story')
+            fetch.assert_called_once()
+
     def test_summary(self):
         self.assertEqual(app.parse(RSS, 'BBC', 'World')[0]['summary'], 'Hello world')
 
