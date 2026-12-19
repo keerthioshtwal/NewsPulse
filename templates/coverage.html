@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Coverage | NewsPulse</title>
+<link rel="stylesheet" href="/static/style.css?v=5">
+<style>
+main{padding-bottom:80px}
+header a{font-weight:bold}
+h2{font: bold clamp(28px,4vw,44px) Georgia;margin:36px 0 10px}
+p{line-height:1.55;max-width:80ch}
+.links,form{display:flex;gap:18px;align-items:center;flex-wrap:wrap;margin-top:22px}
+.links a,summary{font-weight:bold;cursor:pointer}
+.links a:hover,li a:hover{text-decoration:underline}
+form button{background:#171816;color:white;border-radius:7px}
+details{border-top:1px solid #ccc;padding:20px 0}
+summary{font: bold 21px Georgia}
+small{display:block;color:#99402b;font:600 13px Arial;margin:8px 0}
+li{list-style:none;border-left:2px solid #dbd6ca;padding:4px 18px 16px;position:relative}
+li:before{content:"";background:#e33720;width:10px;height:10px;border-radius:50%;position:absolute;left:-6px;top:14px}
+ol{padding-left:8px}
+li a{font:bold 20px Georgia}
+.scroll{overflow:auto;background:white;border-radius:10px}
+table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}
+th,td{padding:16px 12px;border-bottom:1px solid #eee;white-space:nowrap}
+th{background:#efede6}
+tbody th{position:sticky;left:0}
+.day{text-align:center;background:rgba(227,55,32,var(--intensity))}
+</style></head>
+<body><header><div class="wrap bar"><a href="/" class="logo">NewsPulse</a><a href="/">← Briefing</a></div></header>
+<main class="wrap">
+<div class="links"><a href="#stories">Developing stories ↓</a><a href="#publishers">Compare publishers ↓</a></div>
+<form><label>Topic <select name="topic"><option value="">All topics</option>
+{% for t in topics %}<option {% if topic==t %}selected{% endif %}>{{t}}</option>{% endfor %}
+</select></label><button>Apply</button>
+<span>{{days[0][1]}} – {{days[-1][1]}} UTC · {{fresh}} of {{total}} feeds current</span></form>
+<p>Only reports collected by NewsPulse appear here. Earlier days may be incomplete and today is still in progress.</p>
+{% if busy %}<p role="status">Refreshing feeds… <button onclick="location.reload()">Load updates ↻</button></p>
+{% if not publishers %}<script>setTimeout(()=>location.reload(),3000)</script>{% endif %}{% endif %}
+<section id="stories"><h2>Developing stories</h2>
+<p>Reports are grouped by similar wording and may refer to different events. First and latest refer to this selection. New headline terms can signal developments or simply different wording.</p>
+{% for event in events %}
+<details {% if loop.first %}open{% endif %}><summary>{{event[-1].title}}
+<small>{{event|length}} reports · Latest {{event[-1].stamp}} UTC</small></summary>
+<ol>{% for r in event %}<li>
+<small>{% if loop.first %}First reported{% elif loop.last %}Latest coverage{% else %}Update {{loop.index0}}{% endif %} · {{r.stamp}} UTC · {{r.source}}</small>
+<a href="{{r.url}}" target="_blank" rel="noopener">{{r.title}} ↗</a>
+{% if not loop.first and r.added %}<small>New headline terms · {{r.added|join(', ')}}</small>{% endif %}
+<p>{{r.summary}}</p></li>{% endfor %}</ol></details>
+{% else %}<p>No matching stories with multiple reports yet.</p>{% endfor %}</section>
+<section id="publishers"><h2>Publisher comparison</h2>
+<p>Counts measure coverage in monitored feeds. Publishers have different feed selections. Each URL counts once per publisher and once per applicable topic.</p>
+<p>Automated sentiment describes headline wording only. It cannot assess publisher truthfulness or bias.</p>
+{% if publishers %}
+<div class="scroll" tabindex="0"><table><thead><tr><th>Publisher</th><th>Articles</th><th>Topics by frequency</th><th colspan="3">Headline sentiment</th></tr>
+<tr><th colspan="3"></th>{% for tone in ['Positive','Neutral','Negative'] %}<th>{{tone}}</th>{% endfor %}</tr></thead>
+<tbody>{% for name,p in publishers %}<tr><th>{{name}}</th><td>{{p.total}}</td>
+<td>{% for t,n in p.topics.most_common() %}{{t}} · {{n}}<br>{% endfor %}</td>
+{% for tone in ['Positive','Neutral','Negative'] %}<td>{{p.tones[tone]}} ({{(100*p.tones[tone]/p.total)|round|int}}%)</td>{% endfor %}
+</tr>{% endfor %}</tbody></table></div>
+<h3>Articles by publication date · UTC</h3>
+{% set peak = publishers|map(attribute=1)|map(attribute='days')|list %}
+{% set scale = namespace(max=1) %}
+{% for counts in peak %}{% set scale.max = [scale.max, counts.values()|max]|max %}{% endfor %}
+<div class="scroll" tabindex="0"><table><thead><tr><th>Publisher</th>{% for d,label in days %}<th style="text-align:center">{{label}}</th>{% endfor %}</tr></thead>
+<tbody>{% for name,p in publishers %}<tr><th>{{name}}</th>
+{% for d,label in days %}<td class="day" style="--intensity:{{0.42*p.days[d]/scale.max}}">{{p.days[d]}}</td>{% endfor %}
+</tr>{% endfor %}</tbody></table></div>
+{% else %}<p>No articles collected for this selection.</p>{% endif %}</section>
+</main></body></html>

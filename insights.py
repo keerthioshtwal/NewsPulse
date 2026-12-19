@@ -19,8 +19,7 @@ def words(text):
 
 @lru_cache(4096)
 def analyze(title, text):
-    score = TextBlob(title + '. ' + text).sentiment.polarity
-    tone = 'Positive' if score > .1 else 'Negative' if score < -.1 else 'Neutral'
+    tone = sentiment(title + '. ' + text)
     sentences = list(dict.fromkeys(
         s.strip() for s in re.split(r'(?<=[.!?])\s+(?=[A-Z0-9“])', text)
         if len(s.split()) >= 5 and s.strip() != title))
@@ -45,7 +44,13 @@ def features(title, summary):
     return labels, set(map(stem, words(summary)))
 
 
-def group_events(unique):
+@lru_cache(10000)
+def sentiment(text):
+    score = TextBlob(text).sentiment.polarity
+    return 'Positive' if score > .1 else 'Negative' if score < -.1 else 'Neutral'
+
+
+def group_events(unique, window=172800):
     # Score candidate pairs, then require every pair in a cluster to match.
     index = defaultdict(set)
     heads, bodies = {}, {}
@@ -60,7 +65,7 @@ def group_events(unique):
     for u,h in heads.items():
         hits = Counter(v for t in h for v in index[t] if v > u)
         for v,n in hits.items():
-            if n < 2 or abs(unique[u]['date']-unique[v]['date']) > 172800:
+            if n < 2 or abs(unique[u]['date']-unique[v]['date']) > window:
                 continue
             common = h.keys() & heads[v].keys()
             if sum(not t.isdigit() for t in common) < 2:
@@ -82,7 +87,12 @@ def group_events(unique):
         merged = left | right
         for x in merged:
             groups[x] = merged
-    for u,group in groups.items():
+    return groups
+
+
+def cross_coverage(unique):
+    heads = {u: features(r['title'], r['summary'])[0] for u,r in unique.items()}
+    for u,group in group_events(unique).items():
         if len({unique[x]['source'] for x in group}) < 2:
             continue
         other_words = {t for x in group if unique[x]['source'] != unique[u]['source']
@@ -98,7 +108,7 @@ def enrich(rows, now):
         row['tone'], row['points'] = analyze(row['title'], text)
         row['related'] = []
         unique.setdefault(row['url'], row)
-    group_events(unique)
+    cross_coverage(unique)
     for row in rows:
         original = unique[row['url']]
         row['related'] = original['related']
