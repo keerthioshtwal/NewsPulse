@@ -300,11 +300,16 @@ $('#clear').onclick = ()=>{
 }
 $('#query').oninput = reset
 $('#source').onchange = reset
-async function update() {
+async function update(retried = false) {
   let delay = 60000
   try {
     const response = await fetch('/api/news',{cache:'no-store',signal:AbortSignal.timeout(45000)})
     if (!response.ok) {
+      if (!retried && response.status >= 500) {
+        $('#status').textContent = 'Reconnecting to the news service…'
+        timer=setTimeout(()=>update(true),2000)
+        return
+      }
       $('#status').textContent = 'News service error ('+response.status+'). Retrying in a minute.'
       timer=setTimeout(update,delay)
       return
