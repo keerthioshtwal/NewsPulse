@@ -20,7 +20,7 @@
 <div class="heading"><div><small id="today"></small><h1>The Briefing</h1></div>
 <div class="tools"><button id="edit">Customize feed</button><button id="daily" hidden>Daily briefing ↗</button></div></div>
 <dialog id="reader" aria-labelledby="readerTitle"><form method="dialog" class="toolbar"><span>NewsPulse</span><button id="size" type="button" aria-label="Larger text" aria-pressed="false">Aa</button><button class="close" aria-label="Close">×</button></form><div id="content"></div></dialog>
-<div class="tools"><a href="/coverage">Developing stories ↗</a><a href="/coverage#publishers">Compare publishers ↗</a></div>
+<div class="tools" style="flex-wrap:wrap;gap:20px"><a href="/coverage">Developing stories ↗</a><a href="/locations">News by location ↗</a></div>
 <div class="filters">
 <select id="source" aria-label="Filter by publisher"><option value="">All publishers</option>{% for p in publishers %}<option>{{ p }}</option>{% endfor %}</select>
 <select id="period" aria-label="Publication time"><option value="0">Any time</option><option value="6">Past 6 hours</option><option value="24">Past day</option><option value="168">Past week</option></select>

@@ -4,3 +4,4 @@ requests==2.34.2
 waitress==3.0.2
 textblob==0.20.1
 nltk==3.10.4
+geonamescache==3.0.2

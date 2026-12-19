@@ -1,5 +1,6 @@
-from insights import enrich, group_events, sentiment, features
-from collections import Counter
+from insights import enrich, group_events
+from locations import regional_news
+from collections import defaultdict
 from functools import lru_cache
 from datetime import datetime, timezone
 import logging
@@ -80,13 +81,16 @@ def parse(data, source, topic):
             if photo.startswith('https://ichef.bbci.co.uk/'):
                 photo = re.sub(r'/\d+/', '/800/', photo, count=1)
             summary = clean(item.findtext('description')).replace('Continue reading...', '')
-            result.append(dict(title=title, url=url, source=source, topic=topic,
-                               date=stamp, photo=photo, summary=summary[:320], excerpt=summary[:4000]))
+            places = [clean(n.text) for n in item if n.tag.split('}')[-1].lower()
+                      in ('location', 'city', 'country', 'state', 'spatial', 'category') and n.text]
+            result.append(dict(title=title, url=url, source=source, topic=topic, places=places,
+                               date=stamp, photo=photo, summary=summary[:320], excerpt=summary[:4000],
+                               report=clean(item.findtext('{http://purl.org/rss/1.0/modules/content/}encoded')) or summary))
         except (TypeError, ValueError, OverflowError):
             continue
     if not result:
         raise ValueError('No usable stories')
-    return result[:35]
+    return result
 
 
 def valid(url):
@@ -109,64 +113,96 @@ def fetch(key):
         return None
 
 
+HISTORY = 30 * 86400
+
+
 def archive(db, rows, now):
-    cutoff = (now // 86400 - 6) * 86400
-    db.execute("""CREATE TABLE IF NOT EXISTS reports(
-        url TEXT, topic TEXT, published INTEGER, body TEXT, PRIMARY KEY(url,topic))""")
-    db.execute('DELETE FROM reports WHERE published < ?', (cutoff,))
-    db.executemany('INSERT OR REPLACE INTO reports VALUES(?,?,?,?)', (
-        (r['url'], r['topic'], r['date'], json.dumps({k:r[k] for k in
-         ('url','source','topic','title','date','summary')}))
-        for r in rows if r['date'] >= cutoff))
-
-
-@lru_cache(4)
-def coverage_data(bodies):
-    unique, publishers = {}, {}
-    for body in bodies:
-        r = json.loads(body)
-        p = publishers.setdefault(r['source'], dict(total=0, topics=Counter(),
-                                    days=Counter(), tones=Counter()))
-        p['topics'][r['topic']] += 1
-        if r['url'] in unique:
+    db.execute("""CREATE TABLE IF NOT EXISTS timeline(
+        id INTEGER PRIMARY KEY, url TEXT, published INTEGER, body TEXT)""")
+    db.execute('CREATE INDEX IF NOT EXISTS by_url ON timeline(url,id)')
+    db.execute("""CREATE TABLE IF NOT EXISTS tags(
+        url TEXT, topic TEXT, PRIMARY KEY(url,topic))""")
+    # Keep the opening report while a story URL is still being updated.
+    db.execute('DELETE FROM timeline WHERE url IN (SELECT url FROM timeline GROUP BY url HAVING max(published) < ?)', (now-HISTORY,))
+    db.execute('DELETE FROM tags WHERE url NOT IN (SELECT url FROM timeline)')
+    for row in rows:
+        url = row['url']
+        last = db.execute('SELECT published,body FROM timeline WHERE url=? ORDER BY id DESC LIMIT 1', (url,)).fetchone()
+        stamp = row['date']
+        if not last and stamp < now-HISTORY:
             continue
-        unique[r['url']] = r
-        p['total'] += 1
-        p['days'][r['date']//86400] += 1
-        p['tones'][sentiment(r['title'])] += 1
-        r['stamp'] = datetime.fromtimestamp(r['date'], timezone.utc).strftime('%d %b %H:%M')
+        db.execute('INSERT OR IGNORE INTO tags VALUES(?,?)', (url,row['topic']))
+        report = {k:row[k] for k in ('url','source','title','summary','date')}
+        report['text'] = row.get('report') or row.get('excerpt') or row['summary']
+        report['revision'] = bool(last)
+        if last:
+            old = json.loads(last[1])
+            if report['title'] == old['title'] and report['text'] == old['text']:
+                continue
+            if stamp < old['date']:
+                continue
+            if report['title'] == old['title'] and report['text'].startswith(old['text']) and old.get('legacy'):
+                report['revision'] = old['revision']
+                db.execute('UPDATE timeline SET body=? WHERE url=? AND published=?',
+                           (json.dumps(report), url, last[0]))
+                continue
+            if stamp <= last[0]:
+                stamp = max(last[0], now)
+                report['observed'] = True
+        elif 'report' not in row:
+            report['legacy'] = True
+        db.execute('INSERT INTO timeline(url,published,body) VALUES(?,?,?)',
+                   (url,stamp,json.dumps(report)))
+
+
+@lru_cache(2)
+def coverage_data(records):
+    versions = defaultdict(list)
+    for ident, stamp, body in records:
+        r = json.loads(body)
+        r.update(id=ident, date=stamp, stamp=datetime.fromtimestamp(
+            stamp, timezone.utc).strftime('%d %b %Y, %H:%M UTC'))
+        versions[r['url']].append(r)
+    # Match both opening and current headlines, keeping every version together.
+    candidates = {r['id']:r for rows in versions.values() for r in (rows[0], rows[-1])}
+    groups = group_events(candidates, HISTORY)
+    links = defaultdict(set)
+    for key, group in groups.items():
+        links[candidates[key]['url']].update(candidates[i]['url'] for i in group)
     events = []
     seen = set()
-    for url, group in group_events(unique, 7*86400).items():
-        if url in seen or len(group) < 2:
+    for url in versions:
+        if url in seen:
             continue
-        seen.update(group)
-        reports = sorted((unique[u] for u in group), key=lambda r:(r['date'],r['url']))
-        terms = set()
-        for r in reports:
-            labels = features(r['title'], '')[0]
-            r['added'] = [v for k,v in labels.items() if k not in terms]
-            terms.update(labels)
+        pending, reports = [url], []
+        while pending:
+            u = pending.pop()
+            if u in seen:
+                continue
+            seen.add(u)
+            reports.extend(versions[u])
+            pending.extend(links[u]-seen)
+        reports.sort(key=lambda r:(r['date'],r['id']))
         events.append(reports)
-    events.sort(key=lambda event: -event[-1]['date'])
-    return events, sorted(publishers.items(), key=lambda item:-item[1]['total'])
+    return sorted(events, key=lambda e:(len(e)>1,e[-1]['date']), reverse=True)
 
 
 @app.get('/coverage')
 def coverage():
     now = int(time.time())
-    today = now // 86400
     topic = request.args.get('topic', '')
-    cache = load_feeds()
+    query = request.args.get('q', '').strip()
+    load_feeds()
     with closing(sqlite3.connect(DB)) as db:
-        bodies = tuple(b for b, in db.execute(
-            "SELECT body FROM reports WHERE published BETWEEN ? AND ? AND (?='' OR topic=?) ORDER BY published DESC,url,topic",
-            ((today-6)*86400,now,topic,topic)))
-    events, publishers = coverage_data(bodies)
-    days = [(d,time.strftime('%d %b',time.gmtime(d*86400))) for d in range(today-6,today+1)]
-    return render_template('coverage.html', events=events, publishers=publishers,
-        days=days, topic=topic, topics=sorted({t for _,t in FEEDS}),
-        busy=lock.locked(), fresh=sum(1 for c,u,_ in cache.values() if u and c==u and now-u<=TTL), total=len(FEEDS))
+        records = tuple(db.execute('SELECT id,published,body FROM timeline WHERE published<=? ORDER BY published,id', (now,)))
+        urls = {u for u, in db.execute('SELECT url FROM tags WHERE topic=?', (topic,))}
+    events = [e for e in coverage_data(records)
+              if (not topic or any(r['url'] in urls for r in e))
+              and (not query or any(query.casefold() in r['title'].casefold() for r in e))]
+    page = max(1, min(request.args.get('page', 1, type=int), (len(events)+24)//25))
+    return render_template('coverage.html', events=events[(page-1)*25:page*25],
+        page=page, count=len(events), topic=topic, query=query,
+        topics=sorted({t for _,t in FEEDS}), busy=lock.locked())
 
 
 def refresh(keys):
@@ -204,8 +240,13 @@ def load_feeds():
     with closing(sqlite3.connect(DB)) as db, db:
         db.execute('CREATE TABLE IF NOT EXISTS feeds(url TEXT PRIMARY KEY, checked INTEGER, updated INTEGER, body TEXT)')
         cache = {r[0]:r[1:] for r in db.execute('SELECT * FROM feeds')}
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reports'").fetchone():
-            archive(db, (r for _,_,body in cache.values() if body for r in json.loads(body)), int(time.time()))
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='timeline'").fetchone():
+            rows = [r for _,_,body in cache.values() if body for r in json.loads(body)]
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reports'").fetchone():
+                known = {r['url'] for r in rows}
+                rows.extend(r for b, in db.execute('SELECT body FROM reports')
+                            if (r := json.loads(b))['url'] not in known)
+            archive(db, rows, int(time.time()))
     due = []
     for key, url in FEEDS.items():
         checked, updated, body = cache.get(url, (0, None, None))
@@ -214,6 +255,19 @@ def load_feeds():
     if due and lock.acquire(False):
         threading.Thread(target=refresh, args=(due,), daemon=True).start()
     return cache
+
+
+@app.get('/locations')
+def locations():
+    return render_template('locations.html')
+
+
+@app.get('/api/locations')
+def location_data():
+    cache = load_feeds()
+    rows = (r for url in FEEDS.values() if url in cache and cache[url][2]
+            for r in json.loads(cache[url][2]))
+    return jsonify(stories=regional_news(rows), busy=lock.locked())
 
 
 @app.get('/api/news')
@@ -226,7 +280,8 @@ def news():
             failed.append(' · '.join(key))
         if body:
             updates.append(updated)
-            for row in json.loads(body):
+            for row in json.loads(body)[:35]:
+                row.pop('report', None)
                 row['cached'] = updated != checked or time.time()-updated > TTL
                 articles.append(row)
     briefing = enrich(articles, time.time())

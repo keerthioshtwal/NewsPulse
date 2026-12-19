@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>News by location | NewsPulse</title>
+<link rel="stylesheet" href="/static/locations.css">
+<script defer src="/static/locations.js"></script></head>
+<body><header><div><a href="/">NewsPulse</a><a href="/">← The briefing</a></div></header>
+<main><h1>News by location</h1>
+<p>Explore places mentioned in current headlines, summaries and feed tags. A mention may differ from where the event happened. India feeds also count toward India.</p>
+<nav aria-label="Coverage"><button aria-pressed="true">All</button><button>India</button><button>International</button><button>Unclassified</button></nav>
+<section id="filters">
+<label>Country<select id="country"></select></label>
+<label>State or territory<select id="state"></select></label>
+<label>City<select id="city"></select></label>
+<label>Topic<select id="topic"></select></label>
+<button id="reset">Reset</button></section>
+<p id="status" role="status">Loading current feeds…</p>
+<div class="layout"><aside><h2 id="chartTitle">Topics by place</h2>
+<p>Choose a row to narrow the results. A story counts once per place and can cover several topics.</p>
+<div id="chart"></div></aside>
+<section><h2>Latest stories</h2><div id="feed"></div><button id="more" hidden>Show more</button></section></div>
+<footer>Place matching uses selected cities and regions from <a href="https://www.geonames.org/">GeoNames</a> (CC BY 4.0). Ambiguous names and smaller places may be missed.</footer>
+</main></body></html>
